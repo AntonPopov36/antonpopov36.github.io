@@ -4,7 +4,8 @@ const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => 
 const GREY = '#3c4145', GREEN = '#6aa84f', LEAF = '#b6d7a8';
 const canvas = $('#board'), g = canvas.getContext('2d'), hero = $('.hero'), foot = $('footer'), root = document.documentElement;
 const wide = matchMedia('(min-width:760px)');
-const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const reduced = matchMedia('(prefers-reduced-motion:reduce)');
+let still = reduced.matches;
 let C = 4, W = 0, H = 0, top0 = 0, docH = 0, heroH = 0, footY = 0, railX = 0, time = 0;
 const hash = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -21,7 +22,7 @@ const GLYPH = {
 };
 
 /* ---------- name: loose blocks that fly together and scatter from the pointer ---------- */
-let blocks = [], B = 3;
+let blocks = [], B = 3, nameRight = 0, railStart = 0;
 const mouse = { x: -999, y: -999 };
 function buildName() {
   const old = blocks, lines = innerWidth < 700 ? ['Anton', 'Popov'] : ['Anton Popov'];
@@ -41,7 +42,10 @@ function buildName() {
       x += (rows[0].length + 2) * B;
     }
   });
-  hero.style.setProperty('--name-h', `${Math.max(...blocks.map(b => b.ty + B)) * C + 28}px`);
+  nameRight = Math.max(...blocks.map(b => b.tx + B));
+  const bottom = Math.max(...blocks.map(b => b.ty + B));
+  railStart = bottom + 8;
+  hero.style.setProperty('--name-h', `${bottom * C + 28}px`);
 }
 function drawName(dt) {
   const f = dt * 60, R = 7 * B;
@@ -98,12 +102,18 @@ function wire(cells, seed, { grow = 1, nodes = 1, end = '', ripple = 1.6, speed 
 }
 const railAt = y => railX + Math.round((wide.matches ? 2.4 : 1) * Math.sin(y * .045 - time * 1.1));
 function rail() {
-  const a = Math.max(heroH, top0), b = Math.min(footY, top0 + H);
+  // On phones the stacked intro fills several screens. Start the rail under the name.
+  const start = wide.matches ? heroH : railStart;
+  const a = Math.max(start, top0), b = Math.min(footY, top0 + H);
+  if (!wide.matches && start >= top0 && start < b) {
+    wire(track([[railAt(start), start], [railX + 4, start - 4], [railX + 28, start - 4]]), .3, { end: 'o', bg: GREY });
+  }
   let px = railAt(a);
   for (let y = a; y < b; y++) { const x = railAt(y); box(Math.min(px, x), y, Math.abs(px - x) + 1, 1, GREEN); px = x; }
-  for (let k = 0, len = footY - heroH, n = Math.ceil(len / 90); k < n; k++) {
-    const y = Math.floor(heroH + (time * 22 + k * len / n) % len);
-    box(railAt(y) - 1, y - 1, 3, 3, GREEN); if (k % 2) box(railAt(y), y, 1, 1, '#eef5ea');
+  for (let k = 0, len = footY - start, n = Math.ceil(len / 90); k < n; k++) {
+    const y = Math.floor(start + (time * 22 + k * len / n) % len);
+    if (y < a || y >= b) continue;
+    box(railAt(y) - 1, y - 1, 3, 3, GREEN); if (k % 2) box(railAt(y), y, 1, 1, y < heroH ? GREY : '#eef5ea');
   }
 }
 // Edge where the grey breaks up into squares. dir 1 = crumbles downward from the header, -1 = upward from the footer.
@@ -160,7 +170,7 @@ function pop(w) { w.el.classList.remove('waiting', 'opening'); void w.el.offsetW
 function burst(w, n) { for (let i = 0; i < n; i++) spill(w.l + Math.random() * (w.r - w.l), w.t + Math.random() * (w.b - w.t), (Math.random() - .5) * 60, (Math.random() - .5) * 60, .5 + Math.random()); }
 function drag(w) {
   w.title.addEventListener('pointerdown', e => {
-    if (e.button || !wide.matches || e.target.closest('button')) return;
+    if (e.button || e.target.closest('button') || (!wide.matches && !e.target.closest('.grip'))) return;
     const x0 = e.clientX, y0 = e.clientY + scrollY, bx = w.dx, by = w.dy;
     const home = { l: w.l * C - bx, r: w.r * C - bx, t: w.t * C - by };
     let lx = bx, ly = by;
@@ -174,7 +184,11 @@ function drag(w) {
       for (let i = 0; i < far; i++) spill(dx > lx ? w.l : w.r, w.t + Math.random() * (w.b - w.t), (lx - dx) * .3, (ly - dy) * .3 + 6, .5 + Math.random() * .7);
       lx = dx; ly = dy;
     };
-    const stop = () => { w.title.removeEventListener('pointermove', go); w.el.classList.remove('drag'); measure(); };
+    const stop = () => {
+      w.title.removeEventListener('pointermove', go); w.el.classList.remove('drag');
+      if (!wide.matches) move(w, 0, 0); // keep stacked cards from covering each other
+      measure();
+    };
     w.title.addEventListener('pointermove', go);
     w.title.addEventListener('lostpointercapture', stop, { once: true });
   });
@@ -224,7 +238,7 @@ function wireWindow(w) {
   const p = w.from, o = { grow, ripple: 1.1 };
   let cells;
   if (!p) {
-    if (w.ty < heroH) return;                       // header windows float free
+    if (w.ty < heroH && wide.matches) return;
     const x = railAt(w.ty); cells = route(x, w.ty, w.l, w.ty, w.seed);
     box(x - 1, w.ty - 1, 3, 3, GREEN);
   } else {
@@ -238,14 +252,25 @@ function wireWindow(w) {
 function loose() {   // traces that are not tied to a wire between windows
   const sway = (k, a) => a * Math.sin(time * .5 + k * 2.1);
   const right = (y, a, d, b, k, end, bg) => { if (y + 40 > top0 && y - 40 < top0 + H) wire(track([[W, y], [W - a - sway(k, 5), y], [W - a - d - sway(k, 5), y + d], [W - a - d - b - sway(k + 1, 4), y + d]]), hash(k, 2), { end, bg, nodes: 2, ripple: .9 }); };
-  if (W > 250) { right(6, 26, 7, 16, 1, 'o', GREY); right(12, 20, 9, 8, 2, '*', GREY); right(18, 13, 9, 1, 3, 'o', GREY); }
+  if (!wide.matches && top0 < railStart) {
+    // Keep both traces clear of the lettering, even when the font steps up a size.
+    const span = Math.min(34, W - nameRight - 5);
+    if (span >= 16) {
+      for (let k = 0; k < 2; k++) {
+        const y = 9 + k * 10, tip = W - span + k * 6, bend = tip + 8 + sway(k, 2);
+        wire(track([[W, y], [bend, y], [tip, y + 6], [tip, y + 19]]), k * .4, { end: k ? '*' : 'o', bg: GREY });
+      }
+    } else {
+      wire(track([[W, 3], [W - 18, 3], [W - 22, 6], [W - 40, 6]]), .2, { end: 'o', bg: GREY });
+    }
+  } else if (W > 250) { right(6, 26, 7, 16, 1, 'o', GREY); right(12, 20, 9, 8, 2, '*', GREY); right(18, 13, 9, 1, 3, 'o', GREY); }
   if (W > 250) { right(heroH - 26, 14, 9, 6, 4, 'o', GREY); right(heroH - 20, 8, 7, 4, 5, '*', GREY); }
   $$('#skills h2,#own-time h2,#education h2').forEach((h, i) => {
     if (W < 250) return;
     const y = Math.round((h.getBoundingClientRect().top + scrollY + 12) / C);
     right(y, 40, 8, 40, 6 + i * 3, 'o'); right(y + 7, 30, 8, 26, 7 + i * 3, '*');
   });
-  const l = wins.at(-1);                               // three tracks run out of the cover letter into the footer
+  const l = wins[wins.length - 1];                     // three tracks run out of the cover letter into the footer
   if (still || l.start < performance.now()) [0, 1, 2].forEach(k => {
     const x = l.l + 24 + k * 9, y = l.b, d = 12 + sway(0, 4);
     if (footY - y > 26) wire(track([[x, y], [x, y + 6 + k * 2], [x + d, y + 6 + k * 2 + d], [x + d, k ? footY - 16 + k * 3 : footY + 2]]), k / 3, { end: k ? (k % 2 ? 'o' : '*') : '' });
@@ -273,25 +298,52 @@ $$('.meter').forEach(m => { m.innerHTML = Array.from({ length: 25 }, (_, i) => `
 layout(); requestAnimationFrame(frame);
 addEventListener('resize', layout); addEventListener('load', layout); document.fonts?.ready.then(layout);
 new ResizeObserver(measure).observe(document.body);
-addEventListener('pointermove', e => { mouse.x = e.clientX / C; mouse.y = (e.clientY + scrollY) / C; });
-addEventListener('pointerdown', e => { mouse.x = e.clientX / C; mouse.y = (e.clientY + scrollY) / C; });
+function point(e) { mouse.x = e.clientX / C; mouse.y = (e.clientY + scrollY) / C; }
+addEventListener('pointermove', point);
+addEventListener('pointerdown', e => {
+  point(e);
+  // A tap can begin and end between animation frames.
+  if (still || e.pointerType !== 'touch' || mouse.y > railStart) return;
+  for (const b of blocks) {
+    const dx = b.x + B / 2 - mouse.x, dy = b.y + B / 2 - mouse.y;
+    const d = Math.max(.1, Math.hypot(dx, dy)), kick = 5 * Math.max(0, 1 - d / (10 * B));
+    b.vx += dx / d * kick; b.vy += dy / d * kick;
+  }
+});
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.pointerType !== 'mouse') mouse.x = -999; });
 
+const motion = $('#motion');
+function setMotion(paused) {
+  still = paused;
+  root.classList.toggle('still', still);
+  motion.classList.toggle('play', still);
+  motion.title = still ? 'Play animations' : 'Pause animations';
+  motion.setAttribute('aria-label', motion.title);
+  if (still) {
+    bits = [];
+    wins.forEach(w => { w.start = 0; w.el.classList.remove('waiting', 'opening'); });
+  }
+}
+setMotion(reduced.matches);
+motion.hidden = false;
+motion.onclick = () => setMotion(!still);
+reduced.addEventListener?.('change', e => setMotion(e.matches));
+
 // the wire reaches a window first, then the window opens
-if (still) wins.forEach(w => { w.start = 0; pop(w); });
-else {
+if (!still) {
   const seen = new IntersectionObserver(list => list.filter(e => e.isIntersecting).forEach((e, i) => {
     seen.unobserve(e.target);
+    if (still) return;
     const w = wins.find(o => o.el === e.target), wait = (w.sec === hero && scrollY < 200 ? 900 : 0) + i * 170;
-    w.start = performance.now() + wait; setTimeout(() => pop(w), wait + 380);
+    w.start = performance.now() + wait; setTimeout(() => { if (!still) pop(w); }, wait + 380);
   }), { rootMargin: '0px 0px -12% 0px' });
   wins.forEach(w => { w.el.classList.add('waiting'); seen.observe(w.el); });
 }
 // taskbar: mark the section on screen
-const links = $$('.links a'), parts = $$('.hero,.desk,footer');
+const links = $$('.links a'), parts = $$('.hero,.desk,footer').reverse();
 function spy() {
   const end = scrollY + innerHeight > document.body.offsetHeight - 8;
-  const now = end ? foot : parts.findLast(p => p.getBoundingClientRect().top < innerHeight * .45) || hero;
+  const now = end ? foot : parts.find(p => p.getBoundingClientRect().top < innerHeight * .45) || hero;
   for (const a of links) { const on = a.hash === '#' + now.id; a.classList.toggle('here', on); on ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current'); }
   const a = $('.links .here'), box = a.parentNode; box.scrollLeft = a.offsetLeft - (box.clientWidth - a.offsetWidth) / 2;
 }
