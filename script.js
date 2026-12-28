@@ -4,8 +4,9 @@ const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => 
 const GREY = '#3c4145', GREEN = '#6aa84f', LEAF = '#b6d7a8';
 const canvas = $('#board'), g = canvas.getContext('2d'), hero = $('.hero'), foot = $('footer'), root = document.documentElement;
 const wide = matchMedia('(min-width:760px)');
-const reduced = matchMedia('(prefers-reduced-motion:reduce)');
-let still = reduced.matches;
+const pauseKey = 'cv.animationsPaused';
+let still = false;
+try { still = localStorage.getItem(pauseKey) === 'true'; } catch { /* Storage may be disabled. */ }
 let C = 4, W = 0, H = 0, top0 = 0, docH = 0, heroH = 0, footY = 0, railX = 0, time = 0;
 const hash = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -324,10 +325,12 @@ function setMotion(paused) {
     wins.forEach(w => { w.start = 0; w.el.classList.remove('waiting', 'opening'); });
   }
 }
-setMotion(reduced.matches);
+setMotion(still);
 motion.hidden = false;
-motion.onclick = () => setMotion(!still);
-reduced.addEventListener?.('change', e => setMotion(e.matches));
+motion.onclick = () => {
+  setMotion(!still);
+  try { localStorage.setItem(pauseKey, String(still)); } catch { /* Keep the choice for this page. */ }
+};
 
 // the wire reaches a window first, then the window opens
 if (!still) {
